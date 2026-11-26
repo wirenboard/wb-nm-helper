@@ -1,3 +1,11 @@
+wb-nm-helper (1.40.7) stable; urgency=medium
+
+  * Restore virtual network devices after NetworkManager restarts
+  * Exit with an error, so systemd restarts the service, when NetworkManager
+    connections can't be read even after retries
+
+ -- Nikolay Korotkiy <nikolay.korotkiy@wirenboard.com>  Mon, 30 Nov 2026 15:00:00 +0400
+
 wb-nm-helper (1.40.6) stable; urgency=medium
 
   * Keep showing a gsm connection when ModemManager can't tell its modem,

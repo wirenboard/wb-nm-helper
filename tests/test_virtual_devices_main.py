@@ -81,3 +81,16 @@ class VirtualDevicesMainTest(unittest.TestCase):
             self.assertEqual(virtual_devices.main(), virtual_devices.EXIT_FAILURE)
 
         self.mqtt_client.stop.assert_called_once_with()
+
+    def test_failed_mediator_exits_with_1(self):
+        """Connections that can't be read even after retries: exit with an error so systemd restarts it."""
+        self.mqtt_client.wait_for_connection.side_effect = None
+        self.mqtt_client.wait_for_connection.return_value = True
+        mediator = MagicMock(failed=True)
+
+        with patch.object(virtual_devices, "ConnectionsMediator", return_value=mediator), patch.object(
+            virtual_devices.wbmqtt, "remove_topics_by_device_prefix"
+        ):
+            self.assertEqual(virtual_devices.main(), virtual_devices.EXIT_FAILURE)
+
+        mediator.stop.assert_called_once_with()
