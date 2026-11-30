@@ -27,6 +27,7 @@ from wb.nm_helper.network_manager import NMActiveConnection
 CONNECTIVITY_CHECK_PERIOD = 20
 MQTT_DRIVER_NAME = "wb-nm-helper"
 EXIT_SUCCESS = 0
+EXIT_FAILURE = 1
 EXIT_INVALIDARGUMENT = 2
 # CONNACK codes for a rejected login: bad user name or password, not authorized
 MQTT_AUTH_ERRORS = (4, 5)
@@ -1121,15 +1122,18 @@ def main():
 
     wbmqtt.remove_topics_by_device_prefix(mqtt_client, MQTT_DEVICE_TOPIC_PREFIX)
 
-    connections_mediator = ConnectionsMediator(mqtt_client, bus)
     try:
+        connections_mediator = ConnectionsMediator(mqtt_client, bus)
         connections_mediator.run()
-    except (KeyboardInterrupt, dbus.exceptions.DBusException):
+    except KeyboardInterrupt:
         pass
+    except dbus.exceptions.DBusException:
+        exit_code = EXIT_FAILURE
     finally:
         logging.info("Stopping")
-        if not stop_requested.is_set():
-            connections_mediator.stop()  # a requested stop already ran it on the GLib thread
+        # a requested stop already ran it on the GLib thread
+        if connections_mediator is not None and not stop_requested.is_set():
+            connections_mediator.stop()
         if not mqtt_client.is_connected():
             logging.error("MQTT broker is not connected, retained topics cannot be removed")
         mqtt_client.stop()
