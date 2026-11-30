@@ -1,3 +1,9 @@
+wb-nm-helper (1.40.4) stable; urgency=medium
+
+  * Stop handling UpDown commands of a removed connection's virtual device
+
+ -- Nikolay Korotkiy <nikolay.korotkiy@wirenboard.com>  Mon, 30 Nov 2026 12:10:00 +0400
+
 wb-nm-helper (1.40.3) stable; urgency=medium
 
   * Exit with an error, so systemd restarts the service, when D-Bus fails
