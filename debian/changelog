@@ -1,3 +1,9 @@
+wb-nm-helper (1.40.5) stable; urgency=medium
+
+  * Don't leave a quickly activated connection shown as "activating" without an address
+
+ -- Nikolay Korotkiy <nikolay.korotkiy@wirenboard.com>  Mon, 30 Nov 2026 12:20:00 +0400
+
 wb-nm-helper (1.40.4) stable; urgency=medium
 
   * Stop handling UpDown commands of a removed connection's virtual device

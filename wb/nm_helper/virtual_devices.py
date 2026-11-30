@@ -794,12 +794,15 @@ class ActiveConnection:  # pylint: disable=R0902
         self._modem_path = None
 
     def run(self):
-        dbus_properties = self._read_connection_dbus_properties(self._path)
-        self.update(dbus_properties)
-
         self._active_connection_properties_changed_subscription.subscribe(
             self._path, active_connection_path=self._path
         )
+        try:
+            dbus_properties = self._read_connection_dbus_properties(self._path)
+            self.update(dbus_properties)
+        except dbus.exceptions.DBusException:
+            self._release()
+            raise
 
         logging.info(
             "New active connection %s %s %s %s",
@@ -874,6 +877,7 @@ class ActiveConnection:  # pylint: disable=R0902
         logging.debug("Update active connection %s: %s", self._path, dbus_properties)
 
         old_state = copy.deepcopy(self.state)
+        self._update_subscriptions_from_dbus_properties(dbus_properties)
         self._update_connection_info_from_dbus_properties(dbus_properties)
         self._update_state_from_dbus_properties(dbus_properties)
         new_state = self.state
@@ -904,8 +908,6 @@ class ActiveConnection:  # pylint: disable=R0902
             and new_state.connection_state != ConnectionState.ACTIVATED
         ):
             self._connectivity_updater.stop_updates(self._path)
-
-        self._update_subscriptions_from_dbus_properties(dbus_properties)
 
     def update_connectivity(self, connectivity: bool):
         self.state.connectivity = connectivity
@@ -1002,13 +1004,14 @@ class ActiveConnection:  # pylint: disable=R0902
         except dbus.exceptions.DBusException:
             logging.error("The connection %s was not active", self._path)
 
-    # clear subscriptions and state before removing object (connnection deactivated)
-    def stop(self):
-
+    def _release(self):
         self._active_connection_properties_changed_subscription.unsubscribe()
         self._ipv4_config_changed_subscription.unsubscribe()
-
         self._connectivity_updater.stop_updates(self._path)
+
+    # clear subscriptions and state before removing object (connnection deactivated)
+    def stop(self):
+        self._release()
 
         # set default state
         self.state = MqttConnectionState()
