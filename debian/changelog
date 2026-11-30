@@ -1,3 +1,10 @@
+wb-nm-helper (1.40.6) stable; urgency=medium
+
+  * Keep showing a gsm connection when ModemManager can't tell its modem,
+    look the modem up again on the next state change
+
+ -- Nikolay Korotkiy <nikolay.korotkiy@wirenboard.com>  Mon, 30 Nov 2026 12:30:00 +0400
+
 wb-nm-helper (1.40.5) stable; urgency=medium
 
   * Don't leave a quickly activated connection shown as "activating" without an address

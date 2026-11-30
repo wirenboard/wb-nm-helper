@@ -857,21 +857,22 @@ class ActiveConnection:  # pylint: disable=R0902
             return {}
 
     def _find_modem_dbus_path_by_device(self, device):
-        path = None
-        if device is not None:
+        if device is None:
+            return None
+        try:
             proxy = self._bus.get_object("org.freedesktop.ModemManager1", "/org/freedesktop/ModemManager1")
             interface = dbus.Interface(proxy, "org.freedesktop.DBus.ObjectManager")
-            modem_manager_objects = interface.GetManagedObjects()
-            modem_paths = modem_manager_objects.keys()
+            modem_paths = interface.GetManagedObjects().keys()
 
             for modem_path in modem_paths:
                 proxy = self._bus.get_object("org.freedesktop.ModemManager1", modem_path)
                 interface = dbus.Interface(proxy, "org.freedesktop.DBus.Properties")
                 modem_port = interface.Get("org.freedesktop.ModemManager1.Modem", "PrimaryPort")
                 if modem_port == device:
-                    path = modem_path
-                    break
-        return path
+                    return modem_path
+        except dbus.exceptions.DBusException as ex:
+            logging.debug("Unable to find modem of %s: %s", device, ex)
+        return None
 
     def update(self, dbus_properties):
         logging.debug("Update active connection %s: %s", self._path, dbus_properties)
@@ -882,13 +883,15 @@ class ActiveConnection:  # pylint: disable=R0902
         self._update_state_from_dbus_properties(dbus_properties)
         new_state = self.state
 
-        if (  # update modem info for gsm connections when device is changed
-            new_state.device != old_state.device and self._type == "gsm"
-        ):
-            if new_state.device != MqttConnectionState.device:
-                self._modem_path = self._find_modem_dbus_path_by_device(new_state.device)
-            else:
+        if self._type == "gsm":  # find the modem for operator, signal, technology
+            if new_state.device == MqttConnectionState.device:
                 self._modem_path = None
+            elif new_state.device != old_state.device or (
+                # ModemManager couldn't tell it (e.g. restarting): ask again on each state change
+                self._modem_path is None
+                and new_state.connection_state != old_state.connection_state
+            ):
+                self._modem_path = self._find_modem_dbus_path_by_device(new_state.device)
 
         if (  # update operator, signal, technology for gsm connections if state is changed
             new_state.connection_state != old_state.connection_state
