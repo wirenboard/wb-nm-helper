@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import logging
 import time
 from collections import namedtuple
 from enum import Enum
@@ -17,11 +18,14 @@ from .network_management_system import (
     DEVICE_TYPE_WIFI,
 )
 from .network_manager import (
+    NM_ACTIVE_CONNECTION_STATE_ACTIVATED,
+    NM_ACTIVE_CONNECTION_STATE_ACTIVATING,
     NM_DEVICE_TYPE_ETHERNET,
     NM_DEVICE_TYPE_MODEM,
     NM_DEVICE_TYPE_WIFI,
     NM_WIFI_MODE_DEFAULT,
     NetworkManager,
+    NMActiveConnection,
     NMConnection,
     NMWirelessDevice,
 )
@@ -529,15 +533,77 @@ class ModemConnection(Connection):
         return ModemDBUSSettings(con)
 
 
-def deactivate_connection(network_manager: NetworkManager, connection: NMConnection) -> bool:
+RUNNING_STATES = (NM_ACTIVE_CONNECTION_STATE_ACTIVATING, NM_ACTIVE_CONNECTION_STATE_ACTIVATED)
+
+
+def find_active_connection(
+    network_manager: NetworkManager, connection: NMConnection
+) -> Optional[NMActiveConnection]:
+    """
+    The running connection of the profile. During an in-place reactivation the profile has two of them:
+    the one going down is skipped, the new one gets the settings. One that is already down, but still
+    listed by NetworkManager, is not running: it must not be brought back up by a save.
+    """
     try:
-        active_connection = network_manager.get_active_connections().get(connection.get_connection_id())
-        if active_connection is None:
+        for active_connection in network_manager.find_active_connections(connection):
+            try:
+                if active_connection.get_property("State") in RUNNING_STATES:
+                    return active_connection
+            except dbus.exceptions.DBusException:
+                continue
+    except dbus.exceptions.DBusException as ex:
+        logging.warning("Can't find the running connection of %s: %s", connection.get_path(), ex)
+    return None
+
+
+REAPPLICABLE_SETTINGS = {"ipv4"}
+
+
+def changed_settings(requested: dict, current: Optional[dict]) -> set:
+    current = current or {}
+    return {key for key in requested.keys() | current.keys() if requested.get(key) != current.get(key)}
+
+
+def reapply(connection: NMConnection, active_connection: NMActiveConnection, old_route_metric: int) -> bool:
+    try:
+        saved = connection.get_settings()
+        if saved.get("connection", {}).get("type") == "gsm" or "ipv4" not in saved:
             return False
-        network_manager.deactivate_connection(active_connection)
+        devices = active_connection.get_devices()
+        if len(devices) != 1:
+            return False
+        applied, version_id = devices[0].get_applied_connection()
+        ipv4 = dbus.Dictionary(saved["ipv4"], signature="sv")
+        applied_metric = applied.get("ipv4", {}).get("route-metric", -1)
+        if ipv4.get("route-metric", -1) == old_route_metric and applied_metric != old_route_metric:
+            ipv4["route-metric"] = dbus.Int64(applied_metric)
+        settings = dbus.Dictionary(applied, signature="sa{sv}")
+        settings["ipv4"] = ipv4
+        devices[0].reapply(settings, version_id)
         return True
-    except dbus.exceptions.DBusException:
+    except dbus.exceptions.DBusException as ex:
+        logging.info("Can't reapply %s, reactivating it: %s", connection.get_path(), ex)
         return False
+
+
+def apply_to_active_connection(
+    network_manager: NetworkManager,
+    connection: NMConnection,
+    active_connection: NMActiveConnection,
+    changed: set,
+    old_route_metric: int,
+) -> None:
+    if changed <= REAPPLICABLE_SETTINGS and reapply(connection, active_connection, old_route_metric):
+        return
+    try:
+        network_manager.activate_connection(connection, None)
+        return
+    except dbus.exceptions.DBusException as ex:
+        logging.error("Can't reactivate %s with the saved settings: %s", connection.get_path(), ex)
+    try:
+        network_manager.deactivate_connection(active_connection)
+    except dbus.exceptions.DBusException as ex:
+        logging.error("Can't deactivate %s: %s", active_connection.get_path(), ex)
 
 
 def find_connection_by_uuid(
@@ -559,31 +625,28 @@ def apply(iface, c_handler, network_manager: NetworkManager, dry_run: bool) -> N
     if con is None:
         network_manager.add_connection(c_handler.create(json_settings))
         return
-    old_dump = serialize_json_obj(iface)
-    new_dump = serialize_json_obj(c_handler.get_connection(con))
-    if old_dump == new_dump:
+    current = c_handler.get_connection(con)
+    if serialize_json_obj(iface) == serialize_json_obj(current):
         return
     dbus_settings = c_handler.get_dbus_settings(con)
     if dbus_settings.get_opt("connection.id") != json_settings.get_opt("connection.id"):
         con.delete()
         network_manager.add_connection(c_handler.create(json_settings))
         return
+    old_route_metric = dbus_settings.get_opt("ipv4.route-metric", -1)
     clear_secrets = getattr(c_handler.set_dbus_options(dbus_settings, json_settings), "clear_secrets")
-    reactivate = deactivate_connection(network_manager, con)
-    update_exception = None
-    try:
-        if clear_secrets:
-            con.clear_secrets()
-        con.update_settings(dbus_settings.params)
-    except dbus.exceptions.DBusException as ex:
-        update_exception = ex
-    if reactivate:
-        try:
-            network_manager.activate_connection(con, None)
-        except dbus.exceptions.DBusException:
-            pass
-    if update_exception is not None:
-        raise update_exception
+    active_connection = find_active_connection(network_manager, con)
+    if clear_secrets:
+        con.clear_secrets()
+    con.update_settings(dbus_settings.params)
+    if active_connection is not None:
+        apply_to_active_connection(
+            network_manager,
+            con,
+            active_connection,
+            changed_settings(json.loads(serialize_json_obj(iface)), json.loads(serialize_json_obj(current))),
+            old_route_metric,
+        )
 
 
 class NetworkManagerAdapter:

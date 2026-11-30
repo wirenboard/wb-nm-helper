@@ -108,6 +108,19 @@ class NetworkManager(NMObject):
             res[con.get_connection_id()] = con
         return res
 
+    def find_active_connections(self, con: NMConnection) -> List[NMActiveConnection]:
+        """Active connections of the profile, matched by its object path: ids are not unique."""
+        res = []
+        for path in self.get_property("ActiveConnections"):
+            active_connection = NMActiveConnection(path, self.bus)
+            try:
+                if active_connection.get_property("Connection") == con.get_path():
+                    res.append(active_connection)
+            except dbus.exceptions.DBusException:
+                # It went away between listing and lookup: nothing runs there any more
+                continue
+        return res
+
     def find_device_by_param(self, param_name: str, param_value: str) -> Optional[NMDevice]:
         for device in self.get_devices():
             if device.get_property(param_name) == param_value:
@@ -250,6 +263,13 @@ class NMDevice(NMObject):
         props = self.get_iface().GetAppliedConnection(0)
         props[0]["ipv4"]["route-metric"] = dbus.Int64(metric, variant_level=1)
         self.get_iface().Reapply(props[0], 0, 0)
+
+    def get_applied_connection(self):
+        settings, version_id = self.get_iface().GetAppliedConnection(0)
+        return settings, version_id
+
+    def reapply(self, settings, version_id: int) -> None:
+        self.get_iface().Reapply(settings, dbus.UInt64(version_id), dbus.UInt32(0))
 
     def get_active_connection(self) -> Optional[NMActiveConnection]:
         cn_path = self.get_property("ActiveConnection")

@@ -335,10 +335,10 @@ class ConnectionsMediator(Mediator):  # pylint: disable=R0902
                     self, self._bus, new_active_path, self._connectivity_updater
                 )
                 new_active_connection.run()
-                self._update_common_connection(
+                self._active_connections[new_active_path] = new_active_connection
+                self._show_connection_state(
                     new_active_connection.connection_path, new_active_connection.state
                 )
-                self._active_connections[new_active_path] = new_active_connection
             except dbus.exceptions.DBusException:
                 # When connection up/down/create/remove is in process, active connections list
                 # changes very fast and it's impossible to create some temporary active connections
@@ -349,25 +349,22 @@ class ConnectionsMediator(Mediator):  # pylint: disable=R0902
                 logging.debug("New active connection create failed %s", new_active_path)
 
         for old_active_path in old_active_paths:
-            old_active_connection = self._active_connections[old_active_path]
+            old_active_connection = self._active_connections.pop(old_active_path)
             old_active_connection.stop()
-
-            self._update_common_connection(old_active_connection.connection_path, old_active_connection.state)
-
-            self._active_connections.pop(old_active_path)
+            self._show_connection_state(old_active_connection.connection_path, old_active_connection.state)
 
     def _active_connection_connectivity_updated(self, active_connection_path: str, connectivity: bool):
         active_connection = self._active_connections.get(active_connection_path)
         if active_connection is not None:
             active_connection.update_connectivity(connectivity)
-            self._update_common_connection(active_connection.connection_path, active_connection.state)
+            self._show_connection_state(active_connection.connection_path, active_connection.state)
 
     # ActiveConnection have been updated by dbus
     def _active_connection_properties_updated(self, active_connection_path: str, properties):
         active_connection = self._active_connections.get(active_connection_path)
         if active_connection is not None:
             active_connection.update(properties)
-            self._update_common_connection(active_connection.connection_path, active_connection.state)
+            self._show_connection_state(active_connection.connection_path, active_connection.state)
 
     def _reload_connectivity(self):
         for active_connection in self._active_connections:
@@ -376,6 +373,30 @@ class ConnectionsMediator(Mediator):  # pylint: disable=R0902
     def _reload_connections(self) -> None:
         for connection in self._common_connections.values():
             connection.republish()
+
+    # During reactivation a connection has two active connections: the old one going down and the
+    # new one coming up. The newest one coming up represents the connection, otherwise the oldest.
+    def _find_active_connection(self, connection_path: str):
+        active_connections = [
+            active_connection
+            for active_connection in self._active_connections.values()
+            if active_connection.connection_path == connection_path
+        ]
+        coming_up = [
+            active_connection
+            for active_connection in active_connections
+            if active_connection.state.connection_state
+            in (ConnectionState.ACTIVATING, ConnectionState.ACTIVATED)
+        ]
+        if coming_up:
+            return coming_up[-1]
+        return active_connections[0] if active_connections else None
+
+    def _show_connection_state(self, connection_path: str, state: MqttConnectionState) -> None:
+        active_connection = self._find_active_connection(connection_path)
+        self._update_common_connection(
+            connection_path, active_connection.state if active_connection is not None else state
+        )
 
     def _update_common_connection(self, connection_path: str, state: MqttConnectionState) -> None:
         connection = self._common_connections.get(connection_path)

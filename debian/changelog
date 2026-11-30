@@ -1,3 +1,13 @@
+wb-nm-helper (1.40.7) stable; urgency=medium
+
+  * Saving a running connection: apply changed IP settings (DNS, address, gateway)
+    without taking it down, reactivate it in place for other changes,
+    so it is not shown as deactivated meanwhile
+  * Don't show a connection as deactivated while it is reactivated in place
+    (e.g. nmcli connection up on an active connection)
+
+ -- Nikolay Korotkiy <nikolay.korotkiy@wirenboard.com>  Mon, 30 Nov 2026 16:00:00 +0400
+
 wb-nm-helper (1.40.6) stable; urgency=medium
 
   * Keep showing a gsm connection when ModemManager can't tell its modem,
