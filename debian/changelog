@@ -1,3 +1,13 @@
+wb-nm-helper (1.41.0) stable; urgency=medium
+
+  * wb-connection-manager: skip port (slave) connections when building the
+    default tiers; they carry no ipv4 setting and crashed the service once
+    wb-configs 3.56.0 added the Debug Network bridge ports
+  * wb-mqtt-nm-helper: no virtual device for port connections
+  * web UI: hide the CDC ECM Debug Network interface (dbge0) like dbg0
+
+ -- Ilya Titov <ilya.titov@wirenboard.com>  Fri, 04 Dec 2026 10:15:20 +0300
+
 wb-nm-helper (1.40.6) stable; urgency=medium
 
   * Keep showing a gsm connection when ModemManager can't tell its modem,
