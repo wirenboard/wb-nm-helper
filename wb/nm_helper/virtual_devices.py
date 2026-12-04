@@ -27,6 +27,7 @@ from wb.nm_helper.network_manager import NMActiveConnection
 CONNECTIVITY_CHECK_PERIOD = 20
 MQTT_DRIVER_NAME = "wb-nm-helper"
 EXIT_SUCCESS = 0
+EXIT_FAILURE = 1
 EXIT_INVALIDARGUMENT = 2
 # CONNACK codes for a rejected login: bad user name or password, not authorized
 MQTT_AUTH_ERRORS = (4, 5)
@@ -804,12 +805,15 @@ class ActiveConnection:  # pylint: disable=R0902
         self._modem_path = None
 
     def run(self):
-        dbus_properties = self._read_connection_dbus_properties(self._path)
-        self.update(dbus_properties)
-
         self._active_connection_properties_changed_subscription.subscribe(
             self._path, active_connection_path=self._path
         )
+        try:
+            dbus_properties = self._read_connection_dbus_properties(self._path)
+            self.update(dbus_properties)
+        except dbus.exceptions.DBusException:
+            self._release()
+            raise
 
         logging.info(
             "New active connection %s %s %s %s",
@@ -864,37 +868,41 @@ class ActiveConnection:  # pylint: disable=R0902
             return {}
 
     def _find_modem_dbus_path_by_device(self, device):
-        path = None
-        if device is not None:
+        if device is None:
+            return None
+        try:
             proxy = self._bus.get_object("org.freedesktop.ModemManager1", "/org/freedesktop/ModemManager1")
             interface = dbus.Interface(proxy, "org.freedesktop.DBus.ObjectManager")
-            modem_manager_objects = interface.GetManagedObjects()
-            modem_paths = modem_manager_objects.keys()
+            modem_paths = interface.GetManagedObjects().keys()
 
             for modem_path in modem_paths:
                 proxy = self._bus.get_object("org.freedesktop.ModemManager1", modem_path)
                 interface = dbus.Interface(proxy, "org.freedesktop.DBus.Properties")
                 modem_port = interface.Get("org.freedesktop.ModemManager1.Modem", "PrimaryPort")
                 if modem_port == device:
-                    path = modem_path
-                    break
-        return path
+                    return modem_path
+        except dbus.exceptions.DBusException as ex:
+            logging.debug("Unable to find modem of %s: %s", device, ex)
+        return None
 
     def update(self, dbus_properties):
         logging.debug("Update active connection %s: %s", self._path, dbus_properties)
 
         old_state = copy.deepcopy(self.state)
+        self._update_subscriptions_from_dbus_properties(dbus_properties)
         self._update_connection_info_from_dbus_properties(dbus_properties)
         self._update_state_from_dbus_properties(dbus_properties)
         new_state = self.state
 
-        if (  # update modem info for gsm connections when device is changed
-            new_state.device != old_state.device and self._type == "gsm"
-        ):
-            if new_state.device != MqttConnectionState.device:
-                self._modem_path = self._find_modem_dbus_path_by_device(new_state.device)
-            else:
+        if self._type == "gsm":  # find the modem for operator, signal, technology
+            if new_state.device == MqttConnectionState.device:
                 self._modem_path = None
+            elif new_state.device != old_state.device or (
+                # ModemManager couldn't tell it (e.g. restarting): ask again on each state change
+                self._modem_path is None
+                and new_state.connection_state != old_state.connection_state
+            ):
+                self._modem_path = self._find_modem_dbus_path_by_device(new_state.device)
 
         if (  # update operator, signal, technology for gsm connections if state is changed
             new_state.connection_state != old_state.connection_state
@@ -914,8 +922,6 @@ class ActiveConnection:  # pylint: disable=R0902
             and new_state.connection_state != ConnectionState.ACTIVATED
         ):
             self._connectivity_updater.stop_updates(self._path)
-
-        self._update_subscriptions_from_dbus_properties(dbus_properties)
 
     def update_connectivity(self, connectivity: bool):
         self.state.connectivity = connectivity
@@ -1012,13 +1018,14 @@ class ActiveConnection:  # pylint: disable=R0902
         except dbus.exceptions.DBusException:
             logging.error("The connection %s was not active", self._path)
 
-    # clear subscriptions and state before removing object (connnection deactivated)
-    def stop(self):
-
+    def _release(self):
         self._active_connection_properties_changed_subscription.unsubscribe()
         self._ipv4_config_changed_subscription.unsubscribe()
-
         self._connectivity_updater.stop_updates(self._path)
+
+    # clear subscriptions and state before removing object (connnection deactivated)
+    def stop(self):
+        self._release()
 
         # set default state
         self.state = MqttConnectionState()
@@ -1132,15 +1139,18 @@ def main():
 
     wbmqtt.remove_topics_by_device_prefix(mqtt_client, MQTT_DEVICE_TOPIC_PREFIX)
 
-    connections_mediator = ConnectionsMediator(mqtt_client, bus)
     try:
+        connections_mediator = ConnectionsMediator(mqtt_client, bus)
         connections_mediator.run()
-    except (KeyboardInterrupt, dbus.exceptions.DBusException):
+    except KeyboardInterrupt:
         pass
+    except dbus.exceptions.DBusException:
+        exit_code = EXIT_FAILURE
     finally:
         logging.info("Stopping")
-        if not stop_requested.is_set():
-            connections_mediator.stop()  # a requested stop already ran it on the GLib thread
+        # a requested stop already ran it on the GLib thread
+        if connections_mediator is not None and not stop_requested.is_set():
+            connections_mediator.stop()
         if not mqtt_client.is_connected():
             logging.error("MQTT broker is not connected, retained topics cannot be removed")
         mqtt_client.stop()
