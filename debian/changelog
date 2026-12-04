@@ -6,7 +6,7 @@ wb-nm-helper (1.41.0) stable; urgency=medium
   * wb-mqtt-nm-helper: no virtual device for port connections
   * web UI: hide the CDC ECM Debug Network interface (dbge0) like dbg0
 
- -- Evgeny Boger <boger@wirenboard.com>  Sat, 05 Sep 2026 22:51:39 +0300
+ -- Ilya Titov <ilya.titov@wirenboard.com>  Fri, 04 Dec 2026 10:15:20 +0300
 
 wb-nm-helper (1.40.6) stable; urgency=medium
 
