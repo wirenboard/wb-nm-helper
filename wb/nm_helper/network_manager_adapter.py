@@ -109,6 +109,10 @@ def to_dbus_byte_array(val):
     return None if val is None else dbus.ByteArray(val.encode("utf-8"))
 
 
+def to_dbus_int64(val):
+    return None if val is None else dbus.Int64(val)
+
+
 def minus_one_is_none(val):
     return None if val == -1 else val
 
@@ -225,7 +229,7 @@ ipv4_params = [
     Param("ipv4.dhcp-hostname", to_dbus=not_empty_string, json_path_type=ParamPathType.TREE),
     Param("ipv4.dhcp-client-id", to_dbus=not_empty_string, json_path_type=ParamPathType.TREE),
     Param("ipv4.gateway", json_path_type=ParamPathType.TREE),
-    Param("ipv4.route-metric", json_path_type=ParamPathType.TREE),
+    Param("ipv4.route-metric", to_dbus=to_dbus_int64, json_path_type=ParamPathType.TREE),
     Param("ipv4.method", json_path_type=ParamPathType.TREE),
     Param("ipv4.dns", to_dbus=to_dns_list, from_dbus=to_dns_string, json_path_type=ParamPathType.TREE),
     Param(
