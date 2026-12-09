@@ -1,3 +1,9 @@
+wb-nm-helper (1.41.1) stable; urgency=medium
+
+  * Fix route metric range: 0..4294967295
+
+ -- Nikolay Korotkiy <nikolay.korotkiy@wirenboard.com>  Wed, 09 Dec 2026 13:52:15 +0400
+
 wb-nm-helper (1.41.0) stable; urgency=medium
 
   * wb-connection-manager: skip port (slave) connections when building the

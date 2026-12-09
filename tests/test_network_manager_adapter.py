@@ -5,6 +5,7 @@ import pytest
 
 from wb.nm_helper.network_manager_adapter import (
     DBUSSettings,
+    EthernetConnection,
     JSONSettings,
     ModemConnection,
     NetworkManagerAdapter,
@@ -465,3 +466,27 @@ def test_modem_set_dbus_options(json, dbus_old, dbus_new, clear_secrets):
     res = access_point.set_dbus_options(dbus_old_settings, json_settings)
     assert clear_secrets == getattr(res, "clear_secrets")
     assert dbus_old_settings.params == dbus_new_settings.params
+
+
+@pytest.mark.parametrize("metric", [-1, 0, 100, 2**31 - 1, 2**31, 2**32 - 1])
+def test_route_metric_is_sent_as_int64(metric):
+    dbus_settings = DBUSSettings()
+    json_settings = JSONSettings(
+        {"connection_id": "wb-eth0", "ipv4": {"method": "auto", "route-metric": metric}}
+    )
+    EthernetConnection().set_dbus_options(dbus_settings, json_settings)
+
+    value = dbus_settings.get_opt("ipv4.route-metric")
+    assert isinstance(value, dbus.Int64)
+    assert value == metric
+    # Plain ints are marshalled as int32 and overflow above 2**31 - 1
+    message = dbus.lowlevel.MethodCallMessage("org.example", "/", "org.example", "Test")
+    message.append(dbus_settings.params, signature="a{sa{sv}}")
+
+
+def test_route_metric_is_omitted_if_not_set():
+    dbus_settings = DBUSSettings()
+    json_settings = JSONSettings({"connection_id": "wb-eth0", "ipv4": {"method": "auto"}})
+    EthernetConnection().set_dbus_options(dbus_settings, json_settings)
+
+    assert dbus_settings.get_opt("ipv4.route-metric") is None
