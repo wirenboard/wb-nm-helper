@@ -242,6 +242,21 @@ class NMDhcp4Config(NMObject):
         return search_domains
 
 
+class NMIP4Config(NMObject):
+    def __init__(self, path: str, bus: dbus.SystemBus):
+        NMObject.__init__(self, path, bus, "org.freedesktop.NetworkManager.IP4Config")
+
+    def get_dns_servers(self) -> List[str]:
+        """
+        DNS servers NetworkManager actually applied, whatever their source: static, DHCP or
+        PPP (IPCP). PPP has no DHCP4Config, so this is the only place its servers show up.
+        """
+        try:
+            return [str(item["address"]) for item in self.get_property("NameserverData") if "address" in item]
+        except dbus.exceptions.DBusException:
+            return []
+
+
 class NMDevice(NMObject):
     def __init__(self, path: str, bus: dbus.SystemBus):
         NMObject.__init__(self, path, bus, "org.freedesktop.NetworkManager.Device")
@@ -301,8 +316,17 @@ class NMActiveConnection(NMObject):
             return dev.get_property("Ip4Connectivity")
         return NM_CONNECTIVITY_UNKNOWN
 
+    def get_ip4_config(self) -> Optional[NMIP4Config]:
+        try:
+            ip4_path = self.get_property("Ip4Config")
+            if ip4_path == "/":
+                return None
+            return NMIP4Config(ip4_path, self.bus)
+        except dbus.exceptions.DBusException:
+            return None
+
     def get_dns_servers(self) -> List[str]:
-        """Get all DNS servers (both static and DHCP-provided)"""
+        """Get all DNS servers (static, DHCP-provided and applied by NetworkManager, e.g. from PPP)"""
         dns_servers = []
 
         # Get static DNS servers from connection settings
@@ -315,7 +339,12 @@ class NMActiveConnection(NMObject):
             if dhcp4_config:
                 dns_servers.extend(dhcp4_config.get_dns_servers())
 
-        return dns_servers
+        # Get DNS servers applied to the connection: the only source for PPP (GSM) connections
+        ip4_config = self.get_ip4_config()
+        if ip4_config:
+            dns_servers.extend(ip4_config.get_dns_servers())
+
+        return list(dict.fromkeys(dns_servers))
 
     def get_dns_search_domains(self) -> List[str]:
         """Get all DNS search domains (both static and DHCP-provided)"""
